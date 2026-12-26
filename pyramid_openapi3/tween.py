@@ -39,8 +39,10 @@ def response_tween_factory(
             settings_key = "pyramid_openapi3"
             gsettings = settings = request.registry.settings[settings_key]
             if "routes" in gsettings:
-                settings_key = gsettings["routes"][request.matched_route.name]
-                settings = request.registry.settings[settings_key]
+                route_settings = gsettings["routes"]
+                if request.matched_route.name in route_settings:
+                    settings_key = route_settings[request.matched_route.name]
+                    settings = request.registry.settings[settings_key]
             errors = list(
                 settings["response_validator"].iter_errors(
                     request=openapi_request, response=openapi_response
