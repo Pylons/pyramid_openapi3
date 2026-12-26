@@ -515,3 +515,88 @@ class TestImproperAPISpecValidation(RequestValidationBase):  # noqa: D101
                 "message": "Unknown response http status: 400",
             }
         ]
+
+
+def test_response_tween_falls_back_when_route_is_not_mapped(
+    write_spec: t.Callable[..., str],
+) -> None:
+    """A regex route sharing a spec path with a plain route must still validate."""
+    spec = b"""openapi: '3.1.0'
+info:
+  version: '1.0.0'
+  title: Foo API
+paths:
+  /foo/{id}:
+    get:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        200:
+          description: A foo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  test:
+                    type: string
+    post:
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        200:
+          description: A foo
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  test:
+                    type: string
+"""
+    with testing.testConfig() as config:
+        config.include("pyramid_openapi3")
+        config.pyramid_openapi3_spec(
+            write_spec(spec), route="/foo.yaml", route_name="foo_api_spec"
+        )
+        config.add_route("foo_get", r"/foo/{id:\d+}", request_method="GET")
+        config.add_route("foo_post", "/foo/{id}", request_method="POST")
+        config.add_view(
+            lambda *arg: {"test": "correct"},
+            route_name="foo_get",
+            openapi=True,
+            renderer="json",
+        )
+        config.add_view(
+            lambda *arg: {"test": "correct"},
+            route_name="foo_post",
+            openapi=True,
+            renderer="json",
+        )
+        config.make_wsgi_app()
+
+        routes = config.registry.settings["pyramid_openapi3"]["routes"]
+        assert "foo_get" not in routes
+        assert routes["foo_post"] == "pyramid_openapi3"
+
+        router = Router(config.registry)
+        environ = {
+            "wsgi.url_scheme": "http",
+            "SERVER_NAME": "localhost",
+            "SERVER_PORT": "8080",
+            "REQUEST_METHOD": "GET",
+            "PATH_INFO": "/foo/1",
+            "HTTP_ACCEPT": "application/json",
+        }
+        start_response = DummyStartResponse()
+        response = router(environ, start_response)
+        assert start_response.status == "200 OK"
+        assert json.loads(response[0]) == {"test": "correct"}
